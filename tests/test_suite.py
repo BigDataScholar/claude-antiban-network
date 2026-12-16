@@ -11,7 +11,10 @@ Covers:
   --inbound-host / --expected-egress-ip, NO_PROXY immunity, and 0600 file handoff.
 """
 
-import grp
+try:
+    import grp
+except ImportError:  # Windows has no POSIX grp module
+    grp = None
 import hashlib
 import io
 import json
@@ -96,6 +99,7 @@ class TestGenerateClashConfig(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
             )
 
@@ -103,12 +107,19 @@ class TestGenerateClashConfig(unittest.TestCase):
             self.assertNotIn(secret_uuid, res.stdout)
             self.assertNotIn("vless://", res.stdout)
 
-            # Both generated artifacts must be 0600
-            self.assertEqual(stat.S_IMODE(yaml_file.stat().st_mode), 0o600)
-            self.assertEqual(stat.S_IMODE(vless_file.stat().st_mode), 0o600)
+            # Both generated artifacts must be 0600 on POSIX (and strictly LF on all platforms)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(yaml_file.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(vless_file.stat().st_mode), 0o600)
+            self.assertNotIn(b"\r", yaml_file.read_bytes())
+            self.assertNotIn(b"\r", vless_file.read_bytes())
 
             yaml_text = yaml_file.read_text(encoding="utf-8")
             self.assertIn('short-id: ""', yaml_text)
+            self.assertIn("fake-ip-filter:", yaml_text)
+            self.assertIn("captive.apple.com", yaml_text)
+            self.assertIn("+.lan", yaml_text)
+            self.assertIn("+.local", yaml_text)
             self.assertIn("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT", yaml_text)
             self.assertIn("GEOSITE,geolocation-!cn,🚀 独享-AI与代码", yaml_text)
             self.assertIn("GEOIP,CN,DIRECT,no-resolve", yaml_text)
@@ -153,6 +164,7 @@ class TestGenerateClashConfig(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
             )
             nat_text = yaml_nat.read_text(encoding="utf-8")
@@ -177,6 +189,7 @@ class TestGenerateClashConfig(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
             )
             ovr_text = yaml_override.read_text(encoding="utf-8")
@@ -213,6 +226,7 @@ class TestGenerateClashConfig(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
             )
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("Invalid or placeholder server address", res.stderr)
@@ -234,6 +248,7 @@ class TestGenerateClashConfig(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
             )
             self.assertNotEqual(res_port.returncode, 0)
             self.assertIn("Invalid TCP port", res_port.stderr)
@@ -452,6 +467,34 @@ class TestVerifyEnvironment(unittest.TestCase):
         )
         self.assertEqual(code, 1)
         self.assertIn("目标 VPS 入站 TCP 端口可达", out)
+
+    def test_windows_ipv6_disabled_winerrors_pass_gate(self):
+        # Simulate Windows Winsock WSAEAFNOSUPPORT (10047) and WSAENETUNREACH (10051)
+        for code in (10047, 10051, 10065):
+            err = OSError(code, "Simulated Windows IPv6 disabled")
+            err.winerror = code
+            fake_sock = mock.MagicMock()
+            fake_sock.connect.side_effect = err
+            buf = io.StringIO()
+            with mock.patch("socket.socket", return_value=fake_sock), redirect_stdout(buf):
+                self.assertTrue(verify_env.check_local_ipv6_leak())
+                self.assertIn("PASS", buf.getvalue())
+
+        # Also test socket.socket(AF_INET6, ...) itself raising WSAEAFNOSUPPORT
+        err_ctor = OSError(10047, "Address family not supported")
+        err_ctor.winerror = 10047
+        buf = io.StringIO()
+        with mock.patch("socket.socket", side_effect=err_ctor), redirect_stdout(buf):
+            self.assertTrue(verify_env.check_local_ipv6_leak())
+            self.assertIn("PASS", buf.getvalue())
+
+    def test_vps_setup_script_is_lf_and_supports_arm64_warp(self):
+        script_path = SCRIPTS_DIR / "vps_setup.sh"
+        raw = script_path.read_bytes()
+        self.assertNotIn(b"\r", raw, "vps_setup.sh must use pure LF line endings")
+        text = raw.decode("utf-8")
+        self.assertIn("dpkg --print-architecture", text)
+        self.assertNotIn("arch=amd64", text)
 
 
 class TestVpsSetupScript(unittest.TestCase):

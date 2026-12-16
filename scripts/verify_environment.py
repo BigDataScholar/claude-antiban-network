@@ -29,6 +29,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+
+def configure_utf8_stdio():
+    """Prevent UnicodeEncodeError on Windows GBK/cp936 consoles when printing UTF-8 output."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+configure_utf8_stdio()
+
 GREEN = "\033[92m"
 YELLOW = "\033[93m"
 RED = "\033[91m"
@@ -309,29 +322,54 @@ def test_gemini(opener):
         return False
 
 
+# POSIX & Windows Winsock error codes indicating IPv6 is disabled or has no public route
+IPV6_UNAVAILABLE_ERRNOS = {
+    code
+    for code in (
+        getattr(errno, "ENETUNREACH", None),
+        getattr(errno, "EADDRNOTAVAIL", None),
+        getattr(errno, "EHOSTUNREACH", None),
+        getattr(errno, "EAFNOSUPPORT", None),
+        getattr(errno, "EPROTONOSUPPORT", None),
+        10047,  # WSAEAFNOSUPPORT (Windows IPv6 disabled)
+        10049,  # WSAEADDRNOTAVAIL
+        10051,  # WSAENETUNREACH
+        10065,  # WSAEHOSTUNREACH
+    )
+    if code is not None
+}
+
+
 def check_local_ipv6_leak():
+    s = None
     try:
         s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
         s.settimeout(2)
         s.connect(("2001:4860:4860::8888", 80))
         local_ipv6 = s.getsockname()[0]
-        s.close()
         if not local_ipv6.startswith("fe80:") and not local_ipv6.startswith("::1"):
             print(f"[{RED}LEAK RISK{RESET}] 本机检测到活跃的公网 IPv6 地址/路由: {local_ipv6}")
             print(f"       {YELLOW}修复 (macOS): 系统设置 -> 网络 -> Wi-Fi -> 详细信息 -> TCP/IP -> 配置 IPv6 改为「仅本地链接」{RESET}")
-            print(f"       {YELLOW}修复 (Windows): 网络适配器属性 -> 取消勾选 Internet 协议版本 6 (TCP/IPv6){RESET}")
+            print(f"       {YELLOW}修复 (Windows): 控制面板 -> 网络和共享中心 -> 更改适配器设置 -> 右键当前网卡「属性」-> 取消勾选 Internet 协议版本 6 (TCP/IPv6){RESET}")
             return False
         print(f"[{GREEN}PASS{RESET}] 本机仅有链路本地 IPv6（无公网 IPv6 绕行风险）")
         return True
     except OSError as e:
-        if e.errno in (errno.ENETUNREACH, errno.EADDRNOTAVAIL, errno.EHOSTUNREACH):
-            print(f"[{GREEN}PASS{RESET}] 本机无公网 IPv6 路由（无 IPv6 绕行风险）")
+        winerr = getattr(e, "winerror", None)
+        if e.errno in IPV6_UNAVAILABLE_ERRNOS or winerr in IPV6_UNAVAILABLE_ERRNOS:
+            print(f"[{GREEN}PASS{RESET}] 本机无公网 IPv6 路由或已禁用 IPv6（无 IPv6 绕行风险）")
             return True
-        print(f"[{YELLOW}UNVERIFIED{RESET}] 本机 IPv6 检查异常 (errno={e.errno}: {e})")
+        print(f"[{YELLOW}UNVERIFIED{RESET}] 本机 IPv6 检查异常 (errno={e.errno}, winerror={winerr}: {e})")
         return None
     except Exception as e:
         print(f"[{YELLOW}UNVERIFIED{RESET}] 本机 IPv6 检查异常 ({e})")
         return None
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
 
 
 def check_local_fake_ip():

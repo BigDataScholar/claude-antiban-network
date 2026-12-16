@@ -1,0 +1,11 @@
+# Enforce LF line endings across all platforms (critical on Windows where Git
+# defaults to core.autocrlf=true, which would otherwise convert vps_setup.sh
+# to CRLF and break execution on Linux VPS with "bash\r: No such file or directory").
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.template text eol=lf
+*.md text eol=lf

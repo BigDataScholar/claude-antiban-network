@@ -13,6 +13,18 @@ dns:
   ipv6: false
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "+.lan"
+    - "+.local"
+    - "localhost.ptlogin2.qq.com"
+    - "captive.apple.com"
+    - "dns.msftncsi.com"
+    - "www.msftconnecttest.com"
+    - "www.msftncsi.com"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "+.ntp.org.cn"
+    - "pool.ntp.org"
   respect-rules: true
   default-nameserver:
     - 223.5.5.5

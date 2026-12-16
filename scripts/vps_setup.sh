@@ -673,8 +673,9 @@ WARP_READY=false
 if [ "$SKIP_WARP" != "true" ]; then
     log_info "Step 5: Setting up Cloudflare WARP for Gemini routing..."
     if ! command -v warp-cli >/dev/null 2>&1; then
+        WARP_ARCH=$(dpkg --print-architecture 2>/dev/null || echo "amd64")
         curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg 2>/dev/null || true
-        echo "deb [arch=amd64 signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null
+        echo "deb [arch=${WARP_ARCH} signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null
         apt-get update -qq || true
         apt-get install -y -qq cloudflare-warp || log_warn "Failed to install cloudflare-warp package via apt."
     fi

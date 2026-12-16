@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  linux-test:
+    name: Linux (Bash + Full Regression Suite)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify LF line endings on shell & Python scripts
+        run: |
+          python3 -c '
+          from pathlib import Path
+          for p in [
+              Path("scripts/vps_setup.sh"),
+              Path("scripts/generate_clash_config.py"),
+              Path("scripts/verify_environment.py"),
+          ]:
+              data = p.read_bytes()
+              assert b"\r" not in data, f"CRLF found in {p}"
+          print("LF_CHECK_OK")
+          '
+
+      - name: Syntax check (bash -n & py_compile)
+        run: |
+          bash -n scripts/vps_setup.sh
+          python3 -m py_compile scripts/generate_clash_config.py scripts/verify_environment.py tests/test_suite.py
+
+      - name: Run full regression suite
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Regression & cleanliness scan
+        run: |
+          ! grep -rnE "http://ip-api\.com|install -u root|/tmp/vps_setup\.sh|/tmp/claude-antiban-node\.json|arch=amd64" README.md SKILL.md scripts/ templates/
+
+  windows-test:
+    name: Windows (PowerShell + Native Client Scripts)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository (with Windows Git defaults)
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify .gitattributes preserved LF in vps_setup.sh on Windows
+        shell: pwsh
+        run: |
+          python -c "data = open('scripts/vps_setup.sh', 'rb').read(); assert b'\r' not in data, 'CRLF detected on Windows checkout!'; print('WINDOWS_LF_OK')"
+
+      - name: Python syntax check on Windows
+        shell: pwsh
+        run: python -m py_compile scripts/generate_clash_config.py scripts/verify_environment.py tests/test_suite.py
+
+      - name: Run Windows-native client & gate tests (UTF-8, ACL, IPv6 winerror, NAT)
+        shell: pwsh
+        run: python -m unittest tests.test_suite.TestGenerateClashConfig tests.test_suite.TestVerifyEnvironment -v

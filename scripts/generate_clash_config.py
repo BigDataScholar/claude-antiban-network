@@ -16,8 +16,22 @@ import ipaddress
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.parse
+
+
+def configure_utf8_stdio():
+    """Prevent UnicodeEncodeError on Windows GBK/cp936 consoles when printing UTF-8/emoji."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+configure_utf8_stdio()
 
 HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -53,6 +67,18 @@ dns:
   ipv6: false
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "+.lan"
+    - "+.local"
+    - "localhost.ptlogin2.qq.com"
+    - "captive.apple.com"
+    - "dns.msftncsi.com"
+    - "www.msftconnecttest.com"
+    - "www.msftncsi.com"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "+.ntp.org.cn"
+    - "pool.ntp.org"
   respect-rules: true
   default-nameserver:
     - 223.5.5.5
@@ -188,17 +214,38 @@ rules:
 """
 
 
+def restrict_windows_acl(path):
+    """Best-effort owner-only ACL hardening on Windows (equivalent to POSIX 0600)."""
+    user = os.environ.get("USERNAME")
+    if not user:
+        return
+    domain = os.environ.get("USERDOMAIN")
+    principal = f"{domain}\\{user}" if domain else user
+    try:
+        subprocess.run(
+            ["icacls", path, "/inheritance:r", "/grant:r", f"{principal}:(R,W)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
 def write_file_0600(path, content):
     parent = os.path.dirname(os.path.abspath(path))
     if parent:
         os.makedirs(parent, exist_ok=True)
-    if os.path.exists(path):
+    if os.name != "nt" and os.path.exists(path):
         os.chmod(path, 0o600)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     fd = os.open(path, flags, 0o600)
-    with open(fd, "w", encoding="utf-8") as f:
+    with open(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write(content)
-    os.chmod(path, 0o600)
+    if os.name == "nt":
+        restrict_windows_acl(path)
+    else:
+        os.chmod(path, 0o600)
 
 
 def generate_vless_url(node):
