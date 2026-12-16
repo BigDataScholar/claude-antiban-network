@@ -162,7 +162,7 @@ def fetch_egress_geo_https(opener):
     raise RuntimeError("; ".join(errors))
 
 
-def test_ip_and_geo(opener, expected_egress_ip=None, allow_any_us=False):
+def test_ip_and_geo(opener, expected_egress_ip=None, allow_any_us=False, require_us=True):
     try:
         info = fetch_egress_geo_https(opener)
         ip = info["ip"]
@@ -174,13 +174,15 @@ def test_ip_and_geo(opener, expected_egress_ip=None, allow_any_us=False):
         provider = info["provider"]
 
         is_us = country_code == "US"
+        region_ok = is_us if require_us else bool(country_code)
         ip_matches = True if allow_any_us else (bool(expected_egress_ip) and ip == expected_egress_ip)
 
-        if is_us and ip_matches:
-            tag = f"{GREEN}PASS (US{' · 目标VPS精确匹配' if expected_egress_ip else ''}){RESET}"
-        elif is_us and not expected_egress_ip and not allow_any_us:
+        if region_ok and ip_matches:
+            region_label = "US" if require_us else country_code
+            tag = f"{GREEN}PASS ({region_label}{' · 目标VPS精确匹配' if expected_egress_ip else ''}){RESET}"
+        elif region_ok and not expected_egress_ip and not allow_any_us:
             tag = f"{RED}FAIL (未指定目标VPS出口IP){RESET}"
-        elif is_us and expected_egress_ip and ip != expected_egress_ip:
+        elif region_ok and expected_egress_ip and ip != expected_egress_ip:
             tag = f"{RED}FAIL (出口IP不匹配){RESET}"
         else:
             tag = f"{RED}FAIL ({country_code}){RESET}"
@@ -194,7 +196,7 @@ def test_ip_and_geo(opener, expected_egress_ip=None, allow_any_us=False):
         elif not expected_egress_ip and not allow_any_us:
             print(f"       {YELLOW}提示 -> 请传入 --node-json <0600文件> 或 --expected-egress-ip <VPS出口IP> 以确认流量经过本次部署的 VPS（仅显式指定 --allow-any-us 时才跳过比对）。{RESET}")
 
-        return is_us, ip_matches, ip
+        return region_ok, ip_matches, ip
     except Exception as e:
         print(f"[{RED}FAIL{RESET}] 经本地代理通过 HTTPS 获取出口 IP 失败: {e}")
         print(f"       {YELLOW}故障定位 -> 若上方 VPS 端口可达但此处失败，说明问题在本地 Clash 节点凭证（UUID/PublicKey/ShortId/SNI）、代理端口或规则配置。{RESET}")
@@ -398,6 +400,7 @@ def main():
     parser.add_argument("--expected-egress-ip", help="Expected outbound egress IPv4 address (useful for NAT VPS)")
     parser.add_argument("--expected-port", type=int, default=None, help="Expected VPS TCP inbound port for direct reachability check")
     parser.add_argument("--allow-any-us", action="store_true", help="Allow any US egress IP without verifying exact VPS match")
+    parser.add_argument("--general-only", action="store_true", help="General dedicated proxy mode: verify exact VPS egress, port, DNS, IPv6, Fake-IP without requiring US region or Claude/Gemini checks")
     parser.add_argument("--proxy-only", action="store_true", help="Skip hard requirement for TUN Fake-IP takeover (system-proxy-only mode)")
     parser.add_argument("--strict-web", action="store_true", help="Fail gate if claude.ai returns Cloudflare Turnstile Challenge (CF_CHALLENGE)")
     args = parser.parse_args()
@@ -439,18 +442,21 @@ def main():
     opener = build_opener(args.proxy)
 
     # 1. Exact HTTPS Egress IP & Geo
-    is_us, ip_matches, observed_ip = test_ip_and_geo(
-        opener, expected_egress_ip=expected_egress_ip, allow_any_us=args.allow_any_us
+    region_ok, ip_matches, observed_ip = test_ip_and_geo(
+        opener,
+        expected_egress_ip=expected_egress_ip,
+        allow_any_us=args.allow_any_us,
+        require_us=not args.general_only,
     )
 
     # 2. Single-Request Proxy DNS Probe
     dns_clean = test_dns_leak(opener)
 
-    # 3. Anthropic API & Claude Web
-    api_reachable, web_status = test_anthropic_and_claude(opener)
-
-    # 4. Gemini
-    gemini_ok = test_gemini(opener)
+    # 3 & 4. Anthropic / Claude / Gemini checks (skipped in --general-only mode)
+    api_reachable, web_status, gemini_ok = None, "SKIPPED", None
+    if not args.general_only:
+        api_reachable, web_status = test_anthropic_and_claude(opener)
+        gemini_ok = test_gemini(opener)
 
     # 5. Local IPv6
     ipv6_safe = check_local_ipv6_leak()
@@ -463,20 +469,27 @@ def main():
     gate_checks = []
     if inbound_host and expected_port:
         gate_checks.append(("目标 VPS 入站 TCP 端口可达", port_ok is True, f"{inbound_host}:{expected_port} 不可达（请检查云安全组/VPS防火墙）"))
-    if args.allow_any_us:
-        gate_checks.append(("HTTPS 出口 IP 归属美国 (US)", is_us is True, "出口 IP 非美国或未能识别"))
+    if args.general_only:
+        gate_checks.append((
+            "HTTPS 出口 IP 精确匹配目标 VPS（不限地区）",
+            region_ok is True and ip_matches is True,
+            f"未匹配目标出口 ({expected_egress_ip or '未指定'})，实际出口: {observed_ip or '无'}",
+        ))
+    elif args.allow_any_us:
+        gate_checks.append(("HTTPS 出口 IP 归属美国 (US)", region_ok is True, "出口 IP 非美国或未能识别"))
     else:
         gate_checks.append((
             "HTTPS 出口 IP 精确匹配目标 VPS 且为 US",
-            is_us is True and ip_matches is True,
+            region_ok is True and ip_matches is True,
             f"未匹配目标出口 ({expected_egress_ip or '未指定'})，实际出口: {observed_ip or '无'}",
         ))
-    gate_checks.append(("Anthropic API 网关直达", api_reachable is True, "api.anthropic.com 连接失败或被 403 拦截"))
-    if args.strict_web:
-        gate_checks.append(("Claude Web 网页端无盾直达 (--strict-web)", web_status == "DIRECT_200", f"当前状态: {web_status}"))
-    else:
-        gate_checks.append(("Claude Web 未被硬封禁 (非纯 403/断连)", web_status in ("DIRECT_200", "CF_CHALLENGE"), f"当前状态: {web_status}"))
-    gate_checks.append(("Google Gemini 网关可达 (无 ZZ 封锁)", gemini_ok is True, "检测到 ZZ 区域封锁或连接失败"))
+    if not args.general_only:
+        gate_checks.append(("Anthropic API 网关直达", api_reachable is True, "api.anthropic.com 连接失败或被 403 拦截"))
+        if args.strict_web:
+            gate_checks.append(("Claude Web 网页端无盾直达 (--strict-web)", web_status == "DIRECT_200", f"当前状态: {web_status}"))
+        else:
+            gate_checks.append(("Claude Web 未被硬封禁 (非纯 403/断连)", web_status in ("DIRECT_200", "CF_CHALLENGE"), f"当前状态: {web_status}"))
+        gate_checks.append(("Google Gemini 网关可达 (无 ZZ 封锁)", gemini_ok is True, "检测到 ZZ 区域封锁或连接失败"))
     gate_checks.append(("单次代理 DNS 探针位于海外", dns_clean is True, "检出国内解析器或未完成验证"))
     gate_checks.append(("本机无活跃公网 IPv6 绕行", ipv6_safe is True, "检测到活跃公网 IPv6 路由，请改为「仅本地链接」"))
     if not args.proxy_only:
@@ -490,16 +503,17 @@ def main():
             all_passed = False
             print(f"  [{RED}FAIL{RESET}] {name} -> {fail_reason}")
 
-    print(f"\n{BOLD}[B] 浏览器人机挑战与账号可用性（脚本无法替代，需人工确认）:{RESET}")
-    if web_status == "DIRECT_200":
-        print(f"  - Claude Web 观测状态: {GREEN}DIRECT_200（无盾直达）{RESET}")
-    elif web_status == "CF_CHALLENGE":
-        print(f"  - Claude Web 观测状态: {YELLOW}CF_CHALLENGE（存在 Cloudflare Turnstile 浏览器挑战，请在 Chrome 打开 claude.ai 验证通过）{RESET}")
-    else:
-        print(f"  - Claude Web 观测状态: {RED}{web_status}{RESET}")
-    print("  - Claude / Gemini 账号登录与对话可用性: 需在真实浏览器中登录账号实测。")
-    print("  - 浏览器 WebRTC 防护: Chrome/Edge 安装 'WebRTC Control' 插件并点亮蓝色图标。")
-    print("  - IP 欺诈分与全局漏泄复核: 在 https://ip.net.coffee/claude 与 https://scamalytics.com 人工复核。")
+    if not args.general_only:
+        print(f"\n{BOLD}[B] 浏览器人机挑战与账号可用性（脚本无法替代，需人工确认）:{RESET}")
+        if web_status == "DIRECT_200":
+            print(f"  - Claude Web 观测状态: {GREEN}DIRECT_200（无盾直达）{RESET}")
+        elif web_status == "CF_CHALLENGE":
+            print(f"  - Claude Web 观测状态: {YELLOW}CF_CHALLENGE（存在 Cloudflare Turnstile 浏览器挑战，请在 Chrome 打开 claude.ai 验证通过）{RESET}")
+        else:
+            print(f"  - Claude Web 观测状态: {RED}{web_status}{RESET}")
+        print("  - Claude / Gemini 账号登录与对话可用性: 需在真实浏览器中登录账号实测。")
+        print("  - 浏览器 WebRTC 防护: Chrome/Edge 安装 'WebRTC Control' 插件并点亮蓝色图标。")
+        print("  - IP 欺诈分与全局漏泄复核: 在 https://ip.net.coffee/claude 与 https://scamalytics.com 人工复核。")
     print("=====================================================\n")
 
     if not all_passed:

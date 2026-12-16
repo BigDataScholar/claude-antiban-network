@@ -63,11 +63,16 @@ flowchart TD
 #### Cursor 或零配置直接启动（最省事）
 直接将本 GitHub 仓库地址（`https://github.com/BigDataScholar/claude-antiban-network`）发给 **Antigravity / Codex / Cursor / Claude Code**，让它克隆到本地并严格按仓库中的 `SKILL.md` 执行即可。
 
-### 第 3 步：一句话启动全自动部署
+### 第 3 步：一句话启动全自动部署（按需求二选一）
 
-在 Agent 对话框中直接发送：
+在 Agent 对话框中直接发送对应场景的一句话：
 
-> **“我刚买了一台全新的海外 VPS，请严格按照 `claude-antiban-network` 技能的 `SKILL.md` 帮我全自动搭建防 Claude 封号的专属网络，并通过目标节点精确门禁验收。”**
+* **场景 A：防 Claude / ChatGPT / Gemini 封号专属网络（美区原生 / 双 ISP VPS）**
+  > **“按 `claude-antiban-network` 帮我把这台全新美区 VPS 搭好防封网络并完成验收。”**
+
+* **场景 B：仅搭建普通独享高速节点（不限地区，日本 / 新加坡 / 香港 / 欧美 VPS 均可）**
+  > **“按 `claude-antiban-network` 的通用节点模式，帮我把这台全新 VPS 搭成独享节点并生成 Clash 配置。”**
+  * *(说明：通用节点模式会跑完同一套安全部署与 Clash / 移动端 VLESS 链接生成，验收时自动附加 `--general-only`，仅核验端口可达、出口 IP 精确匹配你的 VPS、DNS/IPv6 防漏，不限制美国地区、也不卡 Claude/Gemini 校验。)*
 
 Agent 会自动识别你的系统（Windows PowerShell 或 macOS/Linux Bash），牵引你走完完整闭环：
 1. **安全建连**：验证本机 SSH 密钥（或引导你在本地终端执行对应系统的推公钥命令），支持 `root` 与普通 `sudo` 用户，零明文密码进聊天；

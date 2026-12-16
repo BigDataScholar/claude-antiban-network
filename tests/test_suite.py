@@ -496,6 +496,26 @@ class TestVerifyEnvironment(unittest.TestCase):
         self.assertIn("dpkg --print-architecture", text)
         self.assertNotIn("arch=amd64", text)
 
+    def test_general_only_mode_passes_non_us_vps_and_still_enforces_exact_ip(self):
+        jp_ok = {"ip": "203.0.113.77", "country": "JP", "city": "Tokyo", "org": "AS2497 IIJ"}
+        code, out, urls, _ = self._run_verify_with_mocks(
+            ["--expected-ip", "203.0.113.77", "--expected-port", "24433", "--general-only"],
+            ipinfo_resp=jp_ok,
+            web_behavior="blocked",  # Must not even be queried in --general-only mode
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("[GATE: PASS]", out)
+        self.assertIn("JP", out)
+        self.assertFalse(any("claude.ai" in u or "anthropic.com" in u or "gemini.google.com" in u for u in urls))
+
+        # Must STILL fail if egress IP does not match deployed JP VPS
+        code_bad, out_bad, _, _ = self._run_verify_with_mocks(
+            ["--expected-ip", "203.0.113.77", "--general-only"],
+            ipinfo_resp={"ip": "198.51.100.12", "country": "JP", "city": "Osaka", "org": "AS1 Other"},
+        )
+        self.assertEqual(code_bad, 1)
+        self.assertIn("[GATE: FAIL]", out_bad)
+
 
 class TestVpsSetupScript(unittest.TestCase):
     """Isolated sandbox tests for scripts/vps_setup.sh using mock binaries & mock upstream installer."""

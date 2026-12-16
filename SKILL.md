@@ -54,9 +54,11 @@ flowchart TD
 
 ## Agent 6 步全自动执行 SOP（先判断本机是 macOS/Linux 还是 Windows！）
 
-> **平台路由提示**：Agent 开工前先确认用户当前电脑系统：
-> * **macOS / Linux**：执行 `Bash` 分支命令，Python 命令用 `python3`；
-> * **Windows 10/11**：执行 `PowerShell` 分支命令（**切勿**在 Windows 上运行 `ssh-copy-id`、`chmod` 或 `mkdir -p -m 700`！），Python 命令先检测 `python` / `py -3` / `python3`。
+> **平台与场景路由提示**：Agent 开工前先确认两件事：
+> * **操作系统**：**macOS / Linux** 执行 `Bash` 分支（`python3`）；**Windows 10/11** 执行 `PowerShell` 分支（`python` / `py -3`，**切勿**在 Windows 上运行 `ssh-copy-id`、`chmod` 或 `mkdir -p -m 700`）。
+> * **使用场景**：
+>   * **防 Claude 封号模式（默认）**：第 5 步直接跑 `verify_environment.py --node-json ...`（严格校验美区 US 出口 + Anthropic/Gemini 网关）；
+>   * **通用独享节点模式**（用户仅想搭普通独享代理节点、不限地区或不使用 Claude）：第 1~4 步完全一致（第 3 步可按 VPS 地区命名节点，如 `"🇯🇵 独享-东京节点"`），第 5 步给 `verify_environment.py` 加上 **`--general-only`** 参数即可（仍严格校验入站端口、HTTPS 出口精确匹配目标 VPS、DNS/IPv6/Fake-IP，不要求美区或 Claude 校验），第 6 步无需展开 Claude 支付守则。
 
 ---
 
@@ -229,6 +231,7 @@ ssh -p $SSH_PORT $SSH_HOST "rm -f '$REMOTE_STAGE/vps_setup.sh' '$REMOTE_STAGE/no
     --proxy http://127.0.0.1:7897 `
     --node-json "$HOME\.claude-antiban\node.json"
   ```
+* **通用独享节点模式（不限地区 / 无需 Claude）**：附加 `--general-only`（只验入站端口 + 出口精确匹配目标 VPS + DNS/IPv6/Fake-IP）。
 * **NAT VPS 如需临时覆盖入站/出口**：附加 `--inbound-host <HOST> --inbound-port <PORT> --expected-egress-ip <IP>`。
 
 **按故障定位结果闭环处理**：
